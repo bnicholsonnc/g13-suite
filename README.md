@@ -16,4 +16,20 @@ The G13's official software is Windows-only, and the long-standing community use
 
 A small Rust workspace: a hotplug-aware daemon (`g13d`) that grabs the keypad and thumbstick and re-emits through uinput, a shared config library, and the GUI. Devices are found by name, so it survives the event-number shuffle across reboots.
 
-Tested on Pop!_OS (COSMIC/Wayland); should work on any modern Linux with the lg-g15 driver.
+## Install (Bazzite / Fedora Atomic)
+
+The daemon runs as a **user** systemd service — no root daemon, no package layering.
+Build in a distrobox, install into `~/.local`, and run one `sudo` for the udev rules.
+
+```sh
+just devbox            # one-time: create the g13-dev Fedora build container
+just build-all         # compile daemon + web UI + native GUI
+just install           # copy binaries/unit/desktop to ~/.local + install udev rules (sudo)
+just enable            # systemctl --user enable --now g13d
+```
+
+Config lives at `~/.config/g13d/config.toml`. Open the native GUI with `g13-gui`
+(or the web UI with `g13-config`). See `DESIGN.md` for how the integration works
+under the hood, and `AGENTS.md` for the full project reference.
+
+Works on any modern Linux with the lg-g15 driver (kernel 6.19+).

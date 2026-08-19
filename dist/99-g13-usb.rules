@@ -1,0 +1,5 @@
+# Allow the 'input' group raw read/write access to the G13's USB device node so
+# the user-run daemon can drive the LCD via USBDEVFS_BULK (bypassing HID).
+# The node is /dev/bus/usb/BBB/DDD (char 189:*, subsystem "usb_device").
+SUBSYSTEM=="usb", ATTRS{idVendor}=="046d", ATTRS{idProduct}=="c21c", \
+  GROUP="input", MODE="0664"

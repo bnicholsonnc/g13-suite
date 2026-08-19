@@ -3,6 +3,6 @@ Type=Application
 Name=G13 Suite
 Comment=Configure the Logitech G13 keypad
 Exec=g13-gui
-Icon=g13-configurator
+Icon=g13-icon
 Terminal=false
 Categories=Utility;Settings;

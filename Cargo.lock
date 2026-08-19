@@ -157,7 +157,6 @@ dependencies = [
  "embedded-graphics",
  "evdev",
  "g13-config",
- "libc",
 ]
 
 [[package]]

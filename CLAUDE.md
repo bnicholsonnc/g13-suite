@@ -2,8 +2,8 @@
 
 Linux userspace support for the Logitech G13 gaming keypad, built **on top of the
 kernel `lg-g15` driver** (kernel 6.19+; the G13 appears as input devices, no libusb).
-Target user runs **Pop!_OS (COSMIC/Wayland)**, **rustc 1.96**. Goal: idiot-friendly,
-shareable, full functionality (remap + profiles + thumbstick + RGB).
+Target machine is **Bazzite 44 (Kinoite/Wayland, immutable)**. Goal: idiot-friendly,
+shareable, full functionality (remap + profiles + thumbstick + RGB + LCD).
 
 ## Crates (workspace)
 - `g13-config/` — shared config model (serde), TOML load/save, `backlight.rs` (RGB +
@@ -15,26 +15,20 @@ shareable, full functionality (remap + profiles + thumbstick + RGB).
 - `g13-config-ui/` — localhost web configurator (fallback, fully working).
 
 ## Build / run
-```sh
-cargo build --release                          # lib + daemon + web UI
-cd g13-gui && cargo build --release && cd ..    # native GUI
-cargo test -p g13-config                        # config round-trip test
-```
-Build deps on the target machine: `libudev-dev`, `pkg-config`.
+Bazzite has no system Rust — build inside the `g13-dev` distrobox (see
+`AGENTS.md` / `just devbox`). The workspace is pure Rust (`evdev` 0.12 has **no**
+libudev dependency), so no `pkg-config`/`libudev-dev` is needed.
 
-## IMMEDIATE NEXT STEPS (where we left off)
-1. **Build `g13-gui` and fix any compile errors.** It was written carefully but NOT
-   compiled (previous environment had only rustc 1.75, which can't build egui).
-   `eframe`/`egui` are pinned to **`=0.29.1`** — match that version's API exactly
-   (e.g. app creator returns `Result`, `ComboBox::from_id_source` not `from_id_salt`,
-   `rect_stroke(rect, rounding, stroke)` 3-arg form).
-2. Run it, verify the key hotspots line up on the image and the **RGB live preview**
-   changes the backlight. Hotspot coords are `KEYS` at the top of `g13-gui/src/main.rs`
-   (percent of image); nudge if any are off.
-3. **Color-on-save bug to confirm fixed:** changing colour + Save showed no change. Most
-   likely cause was the *old* standalone `g13d` (no backlight code) still installed. Make
-   sure `/usr/local/bin/g13d` is rebuilt from this suite. The daemon logs to journald:
-   `profile '<x>' backlight -> r,g,b` / `... no backlight LED found` / `... has no colour`.
+```sh
+just build            # workspace (daemon + web UI)
+just build-gui        # native egui GUI
+just install          # user install + one-time sudo udev rules
+just enable && just logs
+```
+
+## Notes / where we left off
+- The G13 is physically attached to the Bazzite machine (`046d:c21c`); devices and
+  LEDs are all present. See `DESIGN.md` for the full integration approach.
 
 ## Hardware facts (verified on the target machine)
 - Input device names: `Logitech G13 Gaming Keypad`, `Logitech G13 Thumbstick`.
@@ -47,7 +41,7 @@ Build deps on the target machine: `libudev-dev`, `pkg-config`.
   `multi_index = "red green blue"`, set via `multi_intensity` + `brightness`/`max_brightness`.
 - M-key indicator LEDs: `g13:red:macro_preset_{1,2,3}`, `g13:red:macro_record`.
 
-## Config format (`/etc/g13d/config.toml`)
+## Config format (`~/.config/g13d/config.toml`)
 ```toml
 [profiles.default]
 color = "255,128,0"            # optional RGB backlight for this profile
@@ -66,9 +60,10 @@ Gotcha: serializing with **toml 0.5** requires value fields before table fields 
 ## Conventions
 - `BTreeMap` everywhere for deterministic TOML output.
 - Bindings are plain strings ("KEY name" or "A+B" chords); all true-hold (no per-key repeat).
-- Daemon runs as a root systemd service (`dist/g13d.service`); GUI runs as the user and
-  uses `pkexec` to save + reload. Live RGB needs the LED group-writable
-  (`dist/99-g13-leds.rules`).
+- Daemon runs as a **user** systemd service (`dist/g13d.service`, installed to
+  `~/.config/systemd/user/`); GUI + web UI write the user config directly and reload via
+  `systemctl --user restart g13d`. No root, no pkexec. Live RGB + LCD rely on the udev
+  rules making the LED sysfs and raw-USB node group-writable to `input`.
 
 ## WoW notes (the main use case)
 - Flying ASCEND needs the jump key HELD → true-hold passthrough is mandatory.

@@ -6,9 +6,33 @@ pub mod backlight;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-pub const DEFAULT_PATH: &str = "/etc/g13d/config.toml";
+/// Default config location: the user's XDG config dir (`~/.config/g13d/config.toml`
+/// unless `$XDG_CONFIG_HOME` is set). Override with the `G13_CONFIG` env var.
+///
+/// On Bazzite we run the daemon and UIs as the logged-in user, so the config is
+/// per-user rather than system-wide. `/etc/g13d/config.toml` is still honoured if
+/// a caller passes it explicitly (argv or `G13_CONFIG`).
+pub fn default_path() -> PathBuf {
+    if let Ok(p) = std::env::var("G13_CONFIG") {
+        if !p.is_empty() {
+            return PathBuf::from(p);
+        }
+    }
+    let base = std::env::var("XDG_CONFIG_HOME")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| std::env::var("HOME").ok().map(|h| Path::new(&h).join(".config")));
+    match base {
+        Some(b) => b.join("g13d").join("config.toml"),
+        None => PathBuf::from("/etc/g13d/config.toml"),
+    }
+}
+
+/// System-wide config location, kept as a fallback for shared/root setups.
+pub const SYSTEM_PATH: &str = "/etc/g13d/config.toml";
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct Config {
