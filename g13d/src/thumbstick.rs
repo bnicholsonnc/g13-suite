@@ -70,14 +70,16 @@ impl Stick {
     }
 
     fn axis_keys(&self, raw: i32, invert: bool, low: Key, high: Key,
-                 low_on: &mut bool, high_on: &mut bool, batch: &mut Vec<InputEvent>) {
+                 state: (bool, bool), batch: &mut Vec<InputEvent>) -> (bool, bool) {
+        let (low_on, high_on) = state;
         let c = raw - RAW_CENTER;
         let (neg, pos) = if invert { (high, low) } else { (low, high) };
         let wn = c < -self.cfg.deadzone;
         let wp = c > self.cfg.deadzone;
         let (wl, wh) = if invert { (wp, wn) } else { (wn, wp) };
-        if wl != *low_on { *low_on = wl; batch.push(InputEvent::new(EventType::KEY, neg.code(), wl as i32)); }
-        if wh != *high_on { *high_on = wh; batch.push(InputEvent::new(EventType::KEY, pos.code(), wh as i32)); }
+        if wl != low_on { batch.push(InputEvent::new(EventType::KEY, neg.code(), wl as i32)); }
+        if wh != high_on { batch.push(InputEvent::new(EventType::KEY, pos.code(), wh as i32)); }
+        (wl, wh)
     }
 
     pub fn run(&mut self) -> Result<()> {
@@ -90,12 +92,12 @@ impl Stick {
                     InputEventKind::AbsAxis(axis) => {
                         if self.keys_mode {
                             if axis == AbsoluteAxisType::ABS_Y {
-                                let (mut u, mut d) = (self.up_on, self.down_on);
-                                self.axis_keys(ev.value(), self.cfg.invert_y, self.k_up, self.k_down, &mut u, &mut d, &mut batch);
+                                let (u, d) = self.axis_keys(ev.value(), self.cfg.invert_y,
+                                    self.k_up, self.k_down, (self.up_on, self.down_on), &mut batch);
                                 self.up_on = u; self.down_on = d;
                             } else if axis == AbsoluteAxisType::ABS_X {
-                                let (mut l, mut r) = (self.left_on, self.right_on);
-                                self.axis_keys(ev.value(), self.cfg.invert_x, self.k_left, self.k_right, &mut l, &mut r, &mut batch);
+                                let (l, r) = self.axis_keys(ev.value(), self.cfg.invert_x,
+                                    self.k_left, self.k_right, (self.left_on, self.right_on), &mut batch);
                                 self.left_on = l; self.right_on = r;
                             }
                         } else if axis == AbsoluteAxisType::ABS_X {

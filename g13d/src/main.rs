@@ -16,12 +16,19 @@ const KEYPAD_NAME: &str = "Logitech G13 Gaming Keypad";
 const STICK_NAME: &str = "Logitech G13 Thumbstick";
 
 fn main() -> Result<()> {
-    let cfg_path = std::env::args().nth(1).unwrap_or_else(|| g13_config::DEFAULT_PATH.into());
+    let cfg_path = std::env::args()
+        .nth(1)
+        .map(PathBuf::from)
+        .unwrap_or_else(g13_config::default_path);
     let led_override = std::env::var("G13_LED").ok();
-    let cfg_path = PathBuf::from(cfg_path);
 
     eprintln!("g13d: config {}", cfg_path.display());
-    let cfg = Config::load(&cfg_path)?;
+    let cfg = if cfg_path.exists() {
+        Config::load(&cfg_path)?
+    } else {
+        eprintln!("g13d: no config at {}; using defaults", cfg_path.display());
+        Config::default()
+    };
 
     thread::spawn(lcd::run);
 

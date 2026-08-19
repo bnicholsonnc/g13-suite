@@ -113,6 +113,7 @@ impl Keypad {
                 if value == 1 {
                     if let Some(target) = self.profile_switch.get(&code).cloned() {
                         if self.profiles.contains_key(&target) {
+                            eprintln!("g13d: switch profile '{}' -> '{}'", self.active, target);
                             self.active = target;
                             self.apply_indicators();
                         }

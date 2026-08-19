@@ -1,13 +1,19 @@
 //! G13 LCD system monitor — 160×43 monochrome display.
 //!
-//! Pixel format (from community G13 driver): row-major linear packing.
-//!   pixel index = y * 160 + x
-//!   byte  = DATA_OFFSET + pixel_index / 8
-//!   bit   = pixel_index % 8  (LSB = leftmost pixel in the byte)
+//! Pixel format (from the community ecraven/g13 driver): **column-major** with
+//! vertical bit packing. The framebuffer is 960 bytes = 6 pages of 160 bytes;
+//! page `p` holds rows `8p .. 8p+7`, and within a page byte `x` holds column `x`
+//! with bit `1 << (y % 8)` set for row `y` (LSB = top of the 8-row group).
+//!   byte offset = DATA_OFFSET + x + (y / 8) * 160
+//!   bit         = 1 << (y % 8)
+//! Rows 43..47 are part of the last page but not visible.
 //!
-//! The LCD is driven via USB interrupt OUT endpoint 0x02 using USBDEVFS_BULK,
-//! bypassing the kernel HID SET_REPORT path which the G13 ignores for LCD data.
-//! Packet: [0x03][0x00][0x00][0x00][860 bytes pixel data][padding to 992]
+//! The LCD is written through the G13's hidraw node as **output report 0x03**
+//! (the HID report descriptor declares it as 991 bytes of data, so a 992-byte
+//! write: report id + payload). This is an interrupt OUT transfer to endpoint
+//! 0x02, which is the only path that works while the in-kernel `lg-g15` driver
+//! owns the device (raw USBDEVFS_BULK returns EBUSY on the claimed endpoint).
+//! Packet: [0x03][31 bytes header][960 bytes pixel data] = 992 bytes.
 
 use embedded_graphics::{
     mono_font::{ascii::FONT_5X8, MonoTextStyle},
@@ -18,29 +24,12 @@ use embedded_graphics::{
 };
 use std::fs::{self, OpenOptions};
 use std::io::Write;
-use std::os::unix::io::AsRawFd;
 use std::time::Duration;
 
 const LCD_W: i32 = 160;
 const LCD_H: i32 = 43;
-const DATA_OFFSET: usize = 4;
+const DATA_OFFSET: usize = 32;
 const BUF_LEN: usize = 992;
-const LCD_EP_OUT: u32 = 0x02;
-const USB_TIMEOUT_MS: u32 = 1000;
-
-// ── USBDEVFS_BULK ioctl ──────────────────────────────────────────────────────
-// _IOWR('U', 2, struct usbdevfs_bulktransfer)
-// struct size on 64-bit: 3×u32 + *mut u8 = 12 + 8 = 20 = 0x14
-// ioctl = (3<<30) | (0x14<<16) | ('U'<<8) | 2 = 0xC0145502
-
-#[repr(C)]
-struct UsbBulk {
-    ep: u32,
-    len: u32,
-    timeout: u32,
-    data: *mut u8,
-}
-const USBDEVFS_BULK: u64 = 0xC014_5502;
 
 // ── Display buffer ───────────────────────────────────────────────────────────
 
@@ -66,11 +55,10 @@ impl DrawTarget for G13Display {
     where I: IntoIterator<Item = Pixel<Self::Color>>
     {
         for Pixel(Point { x, y }, color) in pixels {
-            if x < 0 || x >= LCD_W || y < 0 || y >= LCD_H { continue; }
-            // Row-major: pixel = y*160+x, byte offset, LSB = leftmost pixel
-            let pixel = y as usize * LCD_W as usize + x as usize;
-            let idx = DATA_OFFSET + pixel / 8;
-            let bit = 1u8 << (pixel % 8);
+            if !(0..LCD_W).contains(&x) || !(0..LCD_H).contains(&y) { continue; }
+            // Column-major: byte = x + (y/8)*160; bit = y % 8 (LSB = top row).
+            let idx = DATA_OFFSET + x as usize + (y as usize / 8) * LCD_W as usize;
+            let bit = 1u8 << (y as usize % 8);
             if color.is_on() { self.0[idx] |= bit; } else { self.0[idx] &= !bit; }
         }
         Ok(())
@@ -81,34 +69,26 @@ impl OriginDimensions for G13Display {
     fn size(&self) -> Size { Size::new(LCD_W as u32, LCD_H as u32) }
 }
 
-// ── USB device discovery ─────────────────────────────────────────────────────
+// ── hidraw device discovery ──────────────────────────────────────────────────
 
-fn find_usb_device() -> Option<String> {
-    for e in fs::read_dir("/sys/bus/usb/devices").ok()?.flatten() {
-        let p = e.path();
-        let vid = fs::read_to_string(p.join("idVendor")).ok()?;
-        let pid = fs::read_to_string(p.join("idProduct")).ok()?;
-        if vid.trim() == "046d" && pid.trim() == "c21c" {
-            let bus: u32 = fs::read_to_string(p.join("busnum")).ok()?.trim().parse().ok()?;
-            let dev: u32 = fs::read_to_string(p.join("devnum")).ok()?.trim().parse().ok()?;
-            return Some(format!("/dev/bus/usb/{bus:03}/{dev:03}"));
+/// Find the G13's hidraw node (e.g. `/dev/hidraw1`) by scanning the hidraw class
+/// for `HID_ID=...:046D:C21C`. Returns the node path, or None if unplugged.
+fn find_hidraw_device() -> Option<String> {
+    for e in fs::read_dir("/sys/class/hidraw").ok()?.flatten() {
+        let dev = e.path().join("device");
+        let uevent = fs::read_to_string(dev.join("uevent")).unwrap_or_default();
+        if uevent.contains("HID_ID=0003:0000046D:0000C21C") || uevent.contains("HID_NAME=G13") {
+            return Some(format!("/dev/{}", e.file_name().to_string_lossy()));
         }
     }
     None
 }
 
-// ── Send via raw USB interrupt OUT endpoint ──────────────────────────────────
+// ── Send via hidraw (output report 0x03 → interrupt OUT endpoint 0x02) ───────
 
-fn send_usb(usb_path: &str, buf: &mut [u8]) -> std::io::Result<()> {
-    let file = OpenOptions::new().read(true).write(true).open(usb_path)?;
-    let mut xfer = UsbBulk {
-        ep: LCD_EP_OUT,
-        len: buf.len() as u32,
-        timeout: USB_TIMEOUT_MS,
-        data: buf.as_mut_ptr(),
-    };
-    let ret = unsafe { libc::ioctl(file.as_raw_fd(), USBDEVFS_BULK, &mut xfer) };
-    if ret < 0 { Err(std::io::Error::last_os_error()) } else { Ok(()) }
+fn send_lcd(hidraw_path: &str, buf: &[u8]) -> std::io::Result<()> {
+    let mut file = OpenOptions::new().write(true).open(hidraw_path)?;
+    file.write_all(buf)
 }
 
 // ── System stats ─────────────────────────────────────────────────────────────
@@ -212,15 +192,15 @@ fn render(d: &mut G13Display, cpu: u32, mem: u32) {
 pub fn run() {
     let mut display = G13Display::new();
     let mut prev = match read_cpu() { Some(s) => s, None => return };
-    let mut usb_path: Option<String> = None;
+    let mut hidraw: Option<String> = None;
 
     loop {
         std::thread::sleep(Duration::from_secs(1));
 
-        if usb_path.is_none() {
-            usb_path = find_usb_device();
-            if let Some(ref p) = usb_path {
-                eprintln!("g13d: LCD → {p} (EP 0x02)");
+        if hidraw.is_none() {
+            hidraw = find_hidraw_device();
+            if let Some(ref p) = hidraw {
+                eprintln!("g13d: LCD → {p}");
             }
         }
 
@@ -228,11 +208,11 @@ pub fn run() {
         let cpu = cpu_pct(prev, curr);
         prev = curr;
 
-        if let Some(ref p) = usb_path.clone() {
+        if let Some(ref p) = hidraw.clone() {
             render(&mut display, cpu, read_mem_pct());
-            if let Err(e) = send_usb(p, &mut display.0) {
+            if let Err(e) = send_lcd(p, &display.0) {
                 eprintln!("g13d: LCD error: {e}");
-                usb_path = None;
+                hidraw = None;
             }
         }
     }

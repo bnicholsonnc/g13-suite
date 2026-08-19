@@ -1,8 +1,8 @@
 //! g13-config-ui — a localhost web UI for configuring the G13.
 //!
 //! Serves the config page and exposes a small JSON API the page uses to read and
-//! write /etc/g13d/config.toml, live-preview the RGB backlight, and reload the
-//! daemon. Bind is 127.0.0.1 only.
+//! write the user's config (`~/.config/g13d/config.toml`), live-preview the RGB
+//! backlight, and reload the daemon. Bind is 127.0.0.1 only.
 
 use anyhow::Result;
 use g13_config::{backlight, Config};
@@ -15,7 +15,7 @@ const INDEX: &str = include_str!("../assets/index.html");
 const IMG: &[u8] = include_bytes!("../assets/g13.png");
 
 fn cfg_path() -> PathBuf {
-    std::env::var("G13_CONFIG").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from(g13_config::DEFAULT_PATH))
+    g13_config::default_path()
 }
 
 fn json(body: String, code: u32) -> Response<Cursor<Vec<u8>>> {
@@ -101,7 +101,7 @@ fn save_and_reload(cfg: &Config) -> Result<()> {
     let path = cfg_path();
     if let Some(dir) = path.parent() { std::fs::create_dir_all(dir).ok(); }
     std::fs::write(&path, toml)?;
-    // best-effort reload; ignore failure (e.g. running unprivileged for preview)
-    let _ = Command::new("systemctl").args(["restart", "g13d"]).status();
+    // best-effort reload; ignore failure (e.g. daemon not running)
+    let _ = Command::new("systemctl").args(["--user", "restart", "g13d"]).status();
     Ok(())
 }

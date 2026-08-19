@@ -1,18 +1,13 @@
 [Unit]
-Description=g13d - Logitech G13 userspace daemon
-After=systemd-udev-settle.service
+Description=g13d - Logitech G13 userspace daemon (user service)
+Documentation=https://github.com/bnicholsonnc/g13-suite
+After=graphical-session.target
 
 [Service]
 Type=simple
-ExecStart=/usr/local/bin/g13d /etc/g13d/config.toml
+ExecStart=%h/.local/bin/g13d %h/.config/g13d/config.toml
 Restart=always
 RestartSec=2
-SupplementaryGroups=input
-DeviceAllow=/dev/uinput rw
-DeviceAllow=char-input rw
-DeviceAllow=char-hidraw rw
-# allow writing the backlight LED:
-ReadWritePaths=/sys/class/leds
 
 [Install]
-WantedBy=multi-user.target
+WantedBy=default.target

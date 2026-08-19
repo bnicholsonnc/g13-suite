@@ -3,8 +3,8 @@
 //! Click keys on a picture of the G13 to bind them, manage profiles (switched by
 //! the M-keys), configure the thumbstick, and pick a per-profile backlight colour.
 //! Live colour preview writes the LED directly (needs the LED group-writable; see
-//! dist/99-g13-leds.rules). "Save & Apply" writes /etc/g13d/config.toml via pkexec
-//! and reloads the daemon.
+//! dist/99-g13-leds.rules). "Save & Apply" writes the user config
+//! (`~/.config/g13d/config.toml`) and reloads the user daemon.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -49,7 +49,7 @@ struct App {
 }
 
 fn config_path() -> PathBuf {
-    PathBuf::from(g13_config::DEFAULT_PATH)
+    g13_config::default_path()
 }
 
 impl App {
@@ -134,19 +134,21 @@ impl App {
                 return;
             }
         };
-        let tmp = std::env::temp_dir().join("g13d-config.toml");
-        if let Err(e) = std::fs::write(&tmp, &toml) {
-            self.set_status(format!("Write temp failed: {e}"), true);
+        let path = config_path();
+        let wrote = (|| -> std::io::Result<()> {
+            if let Some(dir) = path.parent() {
+                std::fs::create_dir_all(dir)?;
+            }
+            std::fs::write(&path, toml)
+        })();
+        if let Err(e) = wrote {
+            self.set_status(format!("Write failed: {e}"), true);
             return;
         }
-        let script = format!(
-            "install -Dm644 '{}' /etc/g13d/config.toml && systemctl restart g13d",
-            tmp.display()
-        );
-        match Command::new("pkexec").arg("sh").arg("-c").arg(script).status() {
+        match Command::new("systemctl").args(["--user", "restart", "g13d"]).status() {
             Ok(s) if s.success() => self.set_status("Saved & daemon reloaded.", false),
-            Ok(s) => self.set_status(format!("pkexec exited with {s}"), true),
-            Err(e) => self.set_status(format!("pkexec failed: {e}"), true),
+            Ok(s) => self.set_status(format!("Saved; daemon reload exited with {s}"), true),
+            Err(e) => self.set_status(format!("Saved; reload failed: {e}"), true),
         }
     }
 
